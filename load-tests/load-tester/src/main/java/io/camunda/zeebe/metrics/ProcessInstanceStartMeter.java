@@ -19,11 +19,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
@@ -43,16 +43,27 @@ import org.springframework.stereotype.Component;
     havingValue = "true",
     matchIfMissing = true)
 public class ProcessInstanceStartMeter implements AutoCloseable {
+  /**
+   * Maximum number of pending process instance keys sent per availability check. A search returns
+   * at most one page of instances, so sending more keys than fit on a page only inflates the query
+   * cost (see https://github.com/camunda/camunda/issues/65373) without answering them. The search
+   * in {@code searchStartedInstances} uses it as its page limit.
+   */
+  public static final int AVAILABILITY_CHECK_BATCH_SIZE = 2500;
+
   private static final long MAX_DURATION = Duration.ofSeconds(90).toNanos();
   private static final Logger LOG = LoggerFactory.getLogger(ProcessInstanceStartMeter.class);
+
   private final ConcurrentHashMap<Integer, Timer> partitionToTimerMap;
-  private final Map<Long, PiCreationResult> startedInstances;
+  // Roughly oldest first: instances are added when their create response arrives.
+  private final LinkedBlockingQueue<PiCreationResult> pendingInstances;
   private final ScheduledExecutorService piCheckExecutorService;
   private final AvailabilityChecker availabilityChecker;
   private final MeterRegistry registry;
   private final Duration availabilityCheckInterval;
   private final Clock clock;
   private final Timer dataAvailabilityQueryDurationTimer;
+  private final InstanceSampler sampler;
 
   @Autowired
   public ProcessInstanceStartMeter(
@@ -65,6 +76,9 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
         meterRegistry,
         Executors.newScheduledThreadPool(1),
         properties.getMonitorDataAvailabilityInterval(),
+        InstanceSampler.forRate(
+            properties.getStarter().getRatePerSecond(),
+            properties.getMonitorDataAvailabilitySamplingPercentage()),
         startedInstances -> searchStartedInstances(queryClient, startedInstances));
     processInstanceCreator.addStartListener(this::recordProcessInstanceStart);
   }
@@ -77,10 +91,27 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
       final ScheduledExecutorService scheduledExecutorService,
       final Duration availabilityCheckInterval,
       final AvailabilityChecker availabilityChecker) {
+    this(
+        clock,
+        meterRegistry,
+        scheduledExecutorService,
+        availabilityCheckInterval,
+        InstanceSampler.everyInstance(),
+        availabilityChecker);
+  }
+
+  public ProcessInstanceStartMeter(
+      final Clock clock,
+      final MeterRegistry meterRegistry,
+      final ScheduledExecutorService scheduledExecutorService,
+      final Duration availabilityCheckInterval,
+      final InstanceSampler sampler,
+      final AvailabilityChecker availabilityChecker) {
     this.clock = clock;
     registry = meterRegistry;
     partitionToTimerMap = new ConcurrentHashMap<>();
-    startedInstances = new ConcurrentHashMap<>();
+    pendingInstances = new LinkedBlockingQueue<>();
+    this.sampler = sampler;
     piCheckExecutorService = scheduledExecutorService;
     dataAvailabilityQueryDurationTimer =
         MicrometerUtil.buildTimer(StarterLatencyMetricsDoc.DATA_AVAILABILITY_QUERY_DURATION)
@@ -88,7 +119,10 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
     this.availabilityCheckInterval = availabilityCheckInterval;
     this.availabilityChecker = availabilityChecker;
     MicrometerUtil.buildGauge(
-            StarterLatencyMetricsDoc.PENDING_PROCESS_INSTANCES, startedInstances::size)
+            StarterLatencyMetricsDoc.PENDING_PROCESS_INSTANCES, pendingInstances::size)
+        .register(registry);
+    MicrometerUtil.buildGauge(
+            StarterLatencyMetricsDoc.SAMPLING_PERCENTAGE, sampler::samplingPercentage)
         .register(registry);
   }
 
@@ -104,7 +138,7 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
         .newProcessInstanceSearchRequest()
         .filter((f) -> f.processInstanceKey(key -> key.in(startedInstances)))
         .sort(s -> s.startDate().asc())
-        .page(p -> p.limit(2500))
+        .page(p -> p.limit(AVAILABILITY_CHECK_BATCH_SIZE))
         .send()
         .thenApply(
             response ->
@@ -159,22 +193,26 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
   }
 
   private void checkForProcessInstances() {
-    if (startedInstances.isEmpty()) {
+    final var batchKeys = selectBatchKeys();
+    if (batchKeys.isEmpty()) {
       LOG.debug("No instances awaiting, skip check for process instances.");
       rescheduleCheck(0);
       return;
     }
 
-    LOG.debug("Current instances awaiting {}", startedInstances.size());
+    LOG.debug(
+        "Current instances awaiting {}, checking {}", pendingInstances.size(), batchKeys.size());
     final var startQueryTime = clock.getNanos();
     availabilityChecker
-        .findAvailableInstances(List.copyOf(startedInstances.keySet()))
+        .findAvailableInstances(batchKeys)
         .whenCompleteAsync(
             (availableInstances, error) -> {
               final var endQueryTime = clock.getNanos();
               final long duration = endQueryTime - startQueryTime;
               dataAvailabilityQueryDurationTimer.record(duration, TimeUnit.NANOSECONDS);
 
+              final boolean resultPageFull =
+                  error == null && availableInstances.size() >= AVAILABILITY_CHECK_BATCH_SIZE;
               if (error == null) {
                 LOG.debug("Available process instances items: {}", availableInstances.size());
                 processAvailableInstances(availableInstances);
@@ -183,42 +221,68 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
               }
 
               cleanUpStaleInstances();
-              rescheduleCheck(duration);
+              if (resultPageFull) {
+                // every queried instance was available, so more are likely available beyond the
+                // batch: don't wait for the interval. Otherwise (errors, data not yet searchable,
+                // few confirmed) keep the interval to not hammer a struggling backend.
+                scheduleCheck(0);
+              } else {
+                rescheduleCheck(duration);
+              }
             },
             piCheckExecutorService);
+  }
+
+  /**
+   * Selects the keys to check: the oldest pending instances, as they have been pending the longest
+   * and are the most likely to be available (see {@link #AVAILABILITY_CHECK_BATCH_SIZE} for why the
+   * batch is capped).
+   *
+   * <p>With sampling, the pending set stays around one batch at the default sampling. At much
+   * higher loads, or without sampling, a stalled partition can hold the whole batch until its
+   * instances time out and delay the check of instances behind it.
+   */
+  private List<Long> selectBatchKeys() {
+    return pendingInstances.stream()
+        .limit(AVAILABILITY_CHECK_BATCH_SIZE)
+        .map(PiCreationResult::processInstanceKey)
+        .toList();
   }
 
   private void cleanUpStaleInstances() {
     // clean up stale instances which exceeded the max duration - to save memory
     final long nanoTime = clock.getNanos();
-    final var instancesWhereTimeExceededDeadline =
-        startedInstances.values().stream()
-            .filter(piCreationResult -> nanoTime - piCreationResult.startTimeNanos > MAX_DURATION)
-            .toList();
-    instancesWhereTimeExceededDeadline.forEach(
+    // Instances are queued in response order, which is not strictly start order, so check them all
+    pendingInstances.removeIf(
         piResults -> {
+          if (nanoTime - piResults.startTimeNanos <= MAX_DURATION) {
+            return false;
+          }
           final long durationNanos = clock.getNanos() - piResults.startTimeNanos;
           LOG.debug(
               "Process instance {} was not retrieved after {} ms, removing it from the awaiting list.",
               piResults.processInstanceKey,
               TimeUnit.NANOSECONDS.toMillis(durationNanos));
           recordInstanceAvailable(piResults, durationNanos);
+          return true;
         });
   }
 
   private void processAvailableInstances(final List<Long> availableInstances) {
-    availableInstances.stream()
-        .map(startedInstances::get)
-        .filter(Objects::nonNull)
-        .forEach(
-            piResults -> {
-              final long durationNanos = clock.getNanos() - piResults.startTimeNanos;
-              LOG.debug(
-                  "Process instance {} retrieved in {} ms",
-                  piResults.processInstanceKey,
-                  TimeUnit.NANOSECONDS.toMillis(durationNanos));
-              recordInstanceAvailable(piResults, durationNanos);
-            });
+    final var availableKeys = Set.copyOf(availableInstances);
+    pendingInstances.removeIf(
+        piResults -> {
+          if (!availableKeys.contains(piResults.processInstanceKey)) {
+            return false;
+          }
+          final long durationNanos = clock.getNanos() - piResults.startTimeNanos;
+          LOG.debug(
+              "Process instance {} retrieved in {} ms",
+              piResults.processInstanceKey,
+              TimeUnit.NANOSECONDS.toMillis(durationNanos));
+          recordInstanceAvailable(piResults, durationNanos);
+          return true;
+        });
   }
 
   private void recordInstanceAvailable(
@@ -232,12 +296,14 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
                     .tag(StarterMetricKeyNames.PARTITION.asString(), Integer.toString(key))
                     .register(registry))
         .record(durationNanos, TimeUnit.NANOSECONDS);
-    startedInstances.remove(awaitingPI.processInstanceKey);
   }
 
+  /** Tracks the availability of the started instance, if the sampler selects it. */
   public void recordProcessInstanceStart(final long processInstanceKey, final long startTimeNanos) {
-    startedInstances.put(
-        processInstanceKey, new PiCreationResult(processInstanceKey, startTimeNanos));
+    if (!sampler.registerStart(processInstanceKey)) {
+      return;
+    }
+    pendingInstances.add(new PiCreationResult(processInstanceKey, startTimeNanos));
   }
 
   private record PiCreationResult(long processInstanceKey, long startTimeNanos) {}
