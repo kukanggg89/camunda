@@ -315,17 +315,17 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
   }
 
   private void recordTimedOut(final PiCreationResult awaitingPI) {
-    final int partitionId = Protocol.decodePartitionId(awaitingPI.processInstanceKey);
-    partitionToTimedOutCounterMap
-        .computeIfAbsent(
-            partitionId,
-            key ->
-                Counter.builder(StarterLatencyMetricsDoc.DATA_AVAILABILITY_TIMED_OUT.getName())
-                    .description(
-                        StarterLatencyMetricsDoc.DATA_AVAILABILITY_TIMED_OUT.getDescription())
-                    .tag(StarterMetricKeyNames.PARTITION.asString(), Integer.toString(key))
-                    .register(registry))
-        .increment();
+    timedOutCounter(Protocol.decodePartitionId(awaitingPI.processInstanceKey)).increment();
+  }
+
+  private Counter timedOutCounter(final int partitionId) {
+    return partitionToTimedOutCounterMap.computeIfAbsent(
+        partitionId,
+        key ->
+            Counter.builder(StarterLatencyMetricsDoc.DATA_AVAILABILITY_TIMED_OUT.getName())
+                .description(StarterLatencyMetricsDoc.DATA_AVAILABILITY_TIMED_OUT.getDescription())
+                .tag(StarterMetricKeyNames.PARTITION.asString(), Integer.toString(key))
+                .register(registry));
   }
 
   private void recordInstanceAvailable(
@@ -346,6 +346,10 @@ public class ProcessInstanceStartMeter implements AutoCloseable {
     if (!sampler.registerStart(processInstanceKey)) {
       return;
     }
+    final int partitionId = Protocol.decodePartitionId(processInstanceKey);
+    // Register the timeout counter at zero as soon as the partition is tracked: Prometheus can only
+    // see a first timeout as an increase if the series already exists.
+    timedOutCounter(partitionId);
     pendingInstances.add(new PiCreationResult(processInstanceKey, startTimeNanos));
   }
 
