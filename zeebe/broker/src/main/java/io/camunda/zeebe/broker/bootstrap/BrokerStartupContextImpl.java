@@ -33,6 +33,7 @@ import io.camunda.zeebe.broker.system.management.BrokerAdminServiceImpl;
 import io.camunda.zeebe.broker.system.management.CheckpointSchedulingService;
 import io.camunda.zeebe.broker.system.monitoring.BrokerHealthCheckService;
 import io.camunda.zeebe.broker.system.monitoring.DiskSpaceUsageMonitor;
+import io.camunda.zeebe.broker.systempartition.SystemPartition;
 import io.camunda.zeebe.broker.transport.adminapi.AdminApiRequestHandler;
 import io.camunda.zeebe.db.impl.rocksdb.RocksDbResources;
 import io.camunda.zeebe.dynamic.nodeid.NodeIdProvider;
@@ -93,6 +94,7 @@ public final class BrokerStartupContextImpl implements BrokerStartupContext {
   private final BackupReadRateLimiter backupReadRateLimiter;
   private ClusterConfigurationService clusterConfigurationService;
   private CheckpointSchedulingService checkpointSchedulingService;
+  private @Nullable SystemPartition systemPartition;
 
   public BrokerStartupContextImpl(
       final BrokerInfo brokerInfo,
@@ -418,5 +420,15 @@ public final class BrokerStartupContextImpl implements BrokerStartupContext {
   @Override
   public PhysicalTenantIds getPhysicalTenantIds() {
     return physicalTenantIds;
+  }
+
+  @Override
+  public @Nullable SystemPartition getSystemPartition() {
+    return systemPartition;
+  }
+
+  @Override
+  public void setSystemPartition(final @Nullable SystemPartition systemPartition) {
+    this.systemPartition = systemPartition;
   }
 }
