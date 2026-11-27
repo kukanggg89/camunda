@@ -48389,7 +48389,7 @@
             "text": "All",
             "value": "$__all"
           },
-          "definition": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\"}, physicalTenant)",
+          "definition": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\", physicalTenant!=\"_system\"}, physicalTenant)",
           "hide": "dontHide",
           "includeAll": true,
           "multi": true,
@@ -48402,7 +48402,7 @@
             "group": "prometheus",
             "kind": "DataQuery",
             "spec": {
-              "query": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\"}, physicalTenant)",
+              "query": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\", physicalTenant!=\"_system\"}, physicalTenant)",
               "refId": "Prometheus-physicalTenant-Variable-Query"
             },
             "version": "v0"
@@ -48423,7 +48423,7 @@
             "text": "All",
             "value": "$__all"
           },
-          "definition": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\", physicalTenant=~\"$physicalTenant\"}, partition)",
+          "definition": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\", physicalTenant!=\"_system\", physicalTenant=~\"$physicalTenant\"}, partition)",
           "hide": "dontHide",
           "includeAll": true,
           "multi": true,
@@ -48436,7 +48436,7 @@
             "group": "prometheus",
             "kind": "DataQuery",
             "spec": {
-              "query": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\", physicalTenant=~\"$physicalTenant\"}, partition)",
+              "query": "label_values(zeebe_health{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\", physicalTenant!=\"_system\", physicalTenant=~\"$physicalTenant\"}, partition)",
               "refId": "Prometheus-partition-Variable-Query"
             },
             "version": "v0"
