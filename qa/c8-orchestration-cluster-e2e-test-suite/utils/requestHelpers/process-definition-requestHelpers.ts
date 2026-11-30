@@ -29,7 +29,8 @@ import {deleteResource} from './resource-requestHelpers';
 
 const PROCESS_DEFINITION_SEARCH_ENDPOINT = '/process-definitions/search';
 
-export type ProcessDefinitionState = 'ACTIVE' | 'DRAINING' | 'DELETED';
+export type ProcessDefinitionState =
+  'ACTIVE' | 'DRAINING' | 'DELETED' | 'SUSPENDED';
 
 export type ProcessDefinitionItem = {
   processDefinitionKey: string;
@@ -139,6 +140,16 @@ export async function drainProcessDefinition(
     200,
   );
   await expectProcessDefinitionState(request, processDefinitionKey, 'DRAINING');
+}
+
+export function resumeProcessDefinition(
+  request: APIRequestContext,
+  processDefinitionKey: string,
+): Promise<APIResponse> {
+  return request.post(buildUrl('/process-definitions/resumption'), {
+    headers: jsonHeaders(),
+    data: {processDefinitionKey},
+  });
 }
 
 /**
