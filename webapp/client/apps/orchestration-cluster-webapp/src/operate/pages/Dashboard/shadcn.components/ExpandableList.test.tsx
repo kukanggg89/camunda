@@ -515,4 +515,340 @@ describe('<ExpandableList /> nativeExpansion variant', () => {
 		await expect.element(detailRow).toMatchTextContent('Version details for order process');
 		await expect.element(bodyRows.nth(2)).not.toBeInTheDocument();
 	});
+
+	it('should keep keyboard focus on the row toggle while expanding and collapsing', async () => {
+		const screen = await renderList({
+			variant: 'nativeExpansion',
+			rows: [buildRow({id: 'process-1', name: 'Order process'})],
+			expandedContents: {'process-1': <span>Version details for order process</span>},
+		});
+
+		await userEvent.tab();
+		await expect.element(screen.getByRole('button', {name: 'Expand row'})).toHaveFocus();
+
+		await userEvent.keyboard('{Enter}');
+		await expect.element(screen.getByRole('button', {name: 'Collapse row'})).toHaveFocus();
+
+		await userEvent.keyboard('{Enter}');
+		await expect.element(screen.getByRole('button', {name: 'Expand row'})).toHaveFocus();
+	});
+
+	it('should keep keyboard focus on a row link when rows refresh with updated values', async () => {
+		const screen = await renderList({
+			variant: 'nativeExpansion',
+			refreshToken: 0,
+			rows: [
+				{
+					id: 'process-1',
+					content: (
+						<div className="flex items-center gap-2">
+							<a href="/processes/process-1">Order process</a>
+							<span>3 running instances</span>
+						</div>
+					),
+				},
+			],
+		});
+
+		await userEvent.tab();
+		await expect.element(screen.getByRole('link', {name: 'Order process'})).toHaveFocus();
+
+		await screen.rerender(
+			<ExpandableList
+				variant="nativeExpansion"
+				isPending={false}
+				isError={false}
+				listTestId="list"
+				dataTestId="table"
+				header="Process name"
+				refreshToken={1}
+				rows={[
+					{
+						id: 'process-1',
+						content: (
+							<div className="flex items-center gap-2">
+								<a href="/processes/process-1">Order process</a>
+								<span>4 running instances</span>
+							</div>
+						),
+					},
+				]}
+				expandedContents={{}}
+				hasNextPage={false}
+				hasPreviousPage={false}
+				isFetchingNextPage={false}
+				isFetchingPreviousPage={false}
+				isFetchNextPageError={false}
+				isFetchPreviousPageError={false}
+				onLoadNextPage={noop}
+				onLoadPreviousPage={noop}
+			/>,
+		);
+
+		await expect.element(screen.getByRole('link', {name: 'Order process'})).toHaveFocus();
+		await expect.element(screen.getByText('4 running instances')).toBeVisible();
+	});
+
+	it('should not restore focus after blur leaves the document from a row control', async () => {
+		const hasFocusSpy = vi.spyOn(document, 'hasFocus');
+		hasFocusSpy.mockReturnValue(true);
+		try {
+			const screen = await renderList({
+				variant: 'nativeExpansion',
+				refreshToken: 0,
+				rows: [
+					{
+						id: 'process-1',
+						content: (
+							<div className="flex items-center gap-2">
+								<a href="/processes/process-1">Order process</a>
+								<span>3 running instances</span>
+							</div>
+						),
+					},
+				],
+			});
+
+			await userEvent.tab();
+			const rowLink = screen.getByRole('link', {name: 'Order process'});
+			await expect.element(rowLink).toHaveFocus();
+
+			hasFocusSpy.mockReturnValue(false);
+			rowLink.element()?.blur();
+			await Promise.resolve();
+			hasFocusSpy.mockReturnValue(true);
+
+			await screen.rerender(
+				<ExpandableList
+					variant="nativeExpansion"
+					isPending={false}
+					isError={false}
+					listTestId="list"
+					dataTestId="table"
+					header="Process name"
+					refreshToken={1}
+					rows={[
+						{
+							id: 'process-1',
+							content: (
+								<div className="flex items-center gap-2">
+									<a href="/processes/process-1">Order process</a>
+									<span>4 running instances</span>
+								</div>
+							),
+						},
+					]}
+					expandedContents={{}}
+					hasNextPage={false}
+					hasPreviousPage={false}
+					isFetchingNextPage={false}
+					isFetchingPreviousPage={false}
+					isFetchNextPageError={false}
+					isFetchPreviousPageError={false}
+					onLoadNextPage={noop}
+					onLoadPreviousPage={noop}
+				/>,
+			);
+
+			await expect.element(rowLink).not.toHaveFocus();
+		} finally {
+			hasFocusSpy.mockRestore();
+		}
+	});
+
+	it('should refresh expanded row content after rerender while keeping focus on the collapse toggle', async () => {
+		const screen = await renderList({
+			variant: 'nativeExpansion',
+			rows: [buildRow({id: 'process-1', name: 'Order process'})],
+			expandedContents: {'process-1': <span>Version 1 details</span>},
+		});
+
+		await userEvent.click(screen.getByRole('button', {name: 'Expand row'}));
+		await expect.element(screen.getByRole('button', {name: 'Collapse row'})).toHaveFocus();
+		await expect.element(screen.getByText('Version 1 details')).toBeVisible();
+
+		await screen.rerender(
+			<ExpandableList
+				variant="nativeExpansion"
+				isPending={false}
+				isError={false}
+				listTestId="list"
+				dataTestId="table"
+				header="Process name"
+				rows={[buildRow({id: 'process-1', name: 'Order process'})]}
+				expandedContents={{'process-1': <span>Version 2 details</span>}}
+				hasNextPage={false}
+				hasPreviousPage={false}
+				isFetchingNextPage={false}
+				isFetchingPreviousPage={false}
+				isFetchNextPageError={false}
+				isFetchPreviousPageError={false}
+				onLoadNextPage={noop}
+				onLoadPreviousPage={noop}
+			/>,
+		);
+
+		await expect.element(screen.getByRole('button', {name: 'Collapse row'})).toHaveFocus();
+		await expect.element(screen.getByText('Version 2 details')).toBeVisible();
+		await expect.element(screen.getByText('Version 1 details')).not.toBeInTheDocument();
+	});
+
+	it('should keep focus on a detail link when the expanded row rerenders', async () => {
+		const mountCounter = {current: 0};
+		const DetailContent: React.FC<{tabIndex?: number}> = ({tabIndex = 0}) => {
+			const [mountId] = useState(() => {
+				mountCounter.current += 1;
+				return mountCounter.current;
+			});
+
+			return (
+				<a href="/processes/process-1/version" tabIndex={tabIndex}>
+					Version details mount {mountId}
+				</a>
+			);
+		};
+
+		const screen = await renderList({
+			variant: 'nativeExpansion',
+			rows: [
+				{
+					id: 'process-1',
+					content: (
+						<div className="flex items-center gap-2">
+							<span>Order process</span>
+							<span>3 running instances</span>
+						</div>
+					),
+				},
+			],
+			expandedContents: {'process-1': <DetailContent />},
+		});
+
+		await userEvent.click(screen.getByRole('button', {name: 'Expand row'}));
+		await expect.element(screen.getByRole('button', {name: 'Collapse row'})).toHaveFocus();
+		await userEvent.tab();
+		const detailLink = screen.getByRole('link').filter({hasText: 'Version details mount 1'});
+		await expect.element(detailLink).toHaveFocus();
+
+		await screen.rerender(
+			<ExpandableList
+				variant="nativeExpansion"
+				isPending={false}
+				isError={false}
+				listTestId="list"
+				dataTestId="table"
+				header="Process name"
+				rows={[
+					{
+						id: 'process-1',
+						content: (
+							<div className="flex items-center gap-2">
+								<span>Order process</span>
+								<span>4 running instances</span>
+							</div>
+						),
+					},
+				]}
+				expandedContents={{'process-1': <DetailContent />}}
+				hasNextPage={false}
+				hasPreviousPage={false}
+				isFetchingNextPage={false}
+				isFetchingPreviousPage={false}
+				isFetchNextPageError={false}
+				isFetchPreviousPageError={false}
+				onLoadNextPage={noop}
+				onLoadPreviousPage={noop}
+			/>,
+		);
+
+		await expect.element(detailLink).toHaveFocus();
+		await expect.element(screen.getByText('Version details mount 2')).not.toBeInTheDocument();
+	});
+
+	it('should keep focus on a detail link when parent rows reorder', async () => {
+		const buildRows = (ids: string[]) => ids.map((id) => ({id, content: <span>{`Process ${id}`}</span>}));
+		const renderWithRows = (ids: string[]) => (
+			<ExpandableList
+				variant="nativeExpansion"
+				isPending={false}
+				isError={false}
+				listTestId="list"
+				dataTestId="table"
+				header="Process name"
+				rows={buildRows(ids)}
+				expandedContents={{
+					'process-1': <a href="/processes/process-1/version">Process 1 version</a>,
+					'process-2': <a href="/processes/process-2/version">Process 2 version</a>,
+				}}
+				hasNextPage={false}
+				hasPreviousPage={false}
+				isFetchingNextPage={false}
+				isFetchingPreviousPage={false}
+				isFetchNextPageError={false}
+				isFetchPreviousPageError={false}
+				onLoadNextPage={noop}
+				onLoadPreviousPage={noop}
+			/>
+		);
+
+		const screen = await render(renderWithRows(['process-1', 'process-2', 'process-3']));
+
+		await userEvent.click(screen.getByRole('button', {name: 'Expand row'}).first());
+		await userEvent.tab();
+		const detailLink = screen.getByRole('link', {name: 'Process 1 version'});
+		await expect.element(detailLink).toHaveFocus();
+
+		await screen.rerender(renderWithRows(['process-2', 'process-3', 'process-1']));
+
+		await expect.element(screen.getByRole('link', {name: 'Process 1 version'})).toHaveFocus();
+	});
+
+	it('should restore the focused detail link by its key after the detail list and parent rows reorder', async () => {
+		const renderWith = (rowIds: string[], versions: string[]) => (
+			<ExpandableList
+				variant="nativeExpansion"
+				isPending={false}
+				isError={false}
+				listTestId="list"
+				dataTestId="table"
+				header="Process name"
+				rows={rowIds.map((id) => ({id, content: <span>{`Process ${id}`}</span>}))}
+				expandedContents={{
+					'process-1': (
+						<>
+							{versions.map((version) => (
+								<a key={version} href={`/processes/${version}`} data-focus-key={version}>
+									{version}
+								</a>
+							))}
+						</>
+					),
+				}}
+				hasNextPage={false}
+				hasPreviousPage={false}
+				isFetchingNextPage={false}
+				isFetchingPreviousPage={false}
+				isFetchNextPageError={false}
+				isFetchPreviousPageError={false}
+				onLoadNextPage={noop}
+				onLoadPreviousPage={noop}
+			/>
+		);
+
+		const screen = await render(renderWith(['process-1', 'process-2', 'process-3'], ['version-1', 'version-2']));
+
+		await userEvent.click(screen.getByRole('button', {name: 'Expand row'}).first());
+		await expect.element(screen.getByRole('button', {name: 'Collapse row'})).toHaveFocus();
+		await userEvent.tab();
+		await expect.element(screen.getByRole('link', {name: 'version-1'})).toHaveFocus();
+		await userEvent.tab();
+		await expect.element(screen.getByRole('link', {name: 'version-2'})).toHaveFocus();
+
+		await screen.rerender(renderWith(['process-1', 'process-2', 'process-3'], ['version-2', 'version-1']));
+		await expect.element(screen.getByRole('link', {name: 'version-2'})).toHaveFocus();
+
+		await screen.rerender(renderWith(['process-2', 'process-3', 'process-1'], ['version-2', 'version-1']));
+
+		await expect.element(screen.getByRole('link', {name: 'version-2'})).toHaveFocus();
+	});
 });
