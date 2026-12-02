@@ -173,8 +173,9 @@ class OperateProcessInstancePage {
         name: /^Failing element$/i,
       }),
     });
-    this.incidentsTableOperationSpinner =
-      this.incidentsTable.getByTestId('operation-spinner');
+    this.incidentsTableOperationSpinner = this.incidentsTable
+      .getByRole('status')
+      .filter({hasText: 'Retrying...'});
     this.incidentsTableRows = this.incidentsTable.getByRole('row');
     // A locator, not a click helper: the suspended case asserts it is disabled.
     this.firstIncidentRetryButton = this.incidentsTableRows
@@ -853,11 +854,27 @@ class OperateProcessInstancePage {
     }
   }
 
+  async expandFirstTreeItemsInHistory(
+    name: string | RegExp,
+    count: number,
+    exact?: boolean,
+  ): Promise<void> {
+    for (let index = 0; index < count; index++) {
+      await this.expandIfCollapsed(
+        this.findTreeItemInHistory(name, exact).nth(index),
+      );
+    }
+  }
+
   getIncidentRow(incidentType: string | RegExp, selected?: boolean): Locator {
-    return this.incidentsTable.getByRole('row', {
-      name: incidentType,
-      ...(selected !== undefined && {selected}),
-    });
+    const rows = this.incidentsTable.getByRole('row', {name: incidentType});
+    const selectedMarker = this.page.locator('[data-selected-row]');
+    if (selected === undefined) {
+      return rows;
+    }
+    return selected
+      ? rows.filter({has: selectedMarker})
+      : rows.filter({hasNot: selectedMarker});
   }
 
   getSelectedIncidentRow(incidentType: string | RegExp): Locator {
@@ -865,7 +882,9 @@ class OperateProcessInstancePage {
   }
 
   getIncidentRowOperationSpinner(incidentType: string | RegExp): Locator {
-    return this.getIncidentRow(incidentType).getByTestId('operation-spinner');
+    return this.getIncidentRow(incidentType).getByRole('status').filter({
+      hasText: 'Retrying...',
+    });
   }
 
   async navigateToFailingElementForIncident(
