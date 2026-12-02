@@ -3,7 +3,7 @@ import type { GateOutcome, PolicyOutcome } from '../types';
 
 /**
  * Syncs the display-only `no-issue` label to the PR-issue-link check only
- * (not title). Best-effort like the sticky comment: a sync failure never
+ * (not title). Best-effort like the blocking review: a sync failure never
  * fails the gate, and it runs regardless of `enforce` — informational, not
  * a blocking mechanism.
  */
@@ -41,7 +41,7 @@ export async function syncNoIssueLabel(api: LabelApi, gate: GateOutcome): Promis
   return action;
 }
 
-/** issue-labels API over plain fetch — same rationale as GithubCommentApi. */
+/** issue-labels API over plain fetch — same rationale as GithubReviewApi. */
 export class GithubLabelApi implements LabelApi {
   private readonly repoUrl: string;
   private readonly headers: Record<string, string>;
@@ -57,7 +57,7 @@ export class GithubLabelApi implements LabelApi {
   }
 
   async list(): Promise<string[]> {
-    // No pagination (unlike GithubCommentApi): GitHub caps an issue/PR at 100
+    // No pagination (unlike GithubReviewApi): GitHub caps an issue/PR at 100
     // labels, so a single per_page=100 page is always the complete set.
     const res = await fetch(`${this.repoUrl}/issues/${this.issueNumber}/labels?per_page=100`, {
       headers: this.headers,

@@ -84,7 +84,7 @@ Dealing with reported issues that are identified as urgent/**high severity**:
 
 The `Release-notes PR-gate` check verifies that a pull request can be attributed in the release notes: it must link a tracked **issue** (or explicitly opt out), and its title must be a conventional commit. Release notes are generated from those links, so an unlinked PR silently disappears from them.
 
-The check fails the job when the PR cannot be attributed. On branches where it is a required status check, the PR cannot merge until it passes. On failure it posts a single sticky comment naming the reason, and adds the `no-issue` label when the issue link is what failed. It also files one `REQUEST_CHANGES` review as `github-actions[bot]`, so the required-reviews rule blocks the merge without a second required status check; the review dismisses itself once the check passes. The review is skipped on fork PRs, where the token is read-only.
+The check fails the job when the PR cannot be attributed. On branches where it is a required status check, the PR cannot merge until it passes. On failure it files one `REQUEST_CHANGES` review as `github-actions[bot]` naming the reason, so the required-reviews rule blocks the merge without a second required status check, and adds the `no-issue` label when the issue link is what failed. The review updates itself when the reasons change, and once the check passes it is rewritten as a "passed" note and dismissed. Anyone with write access can dismiss the review, which is the escape hatch if the gate ever blocks a PR wrongly. It is skipped on fork PRs, where the token is read-only.
 
 ### Causes and fixes
 
