@@ -587,7 +587,8 @@ final class SystemContextTest {
                     new BrokerCfg(),
                     new ExporterRepository(),
                     new SecretStoreRegistry(Map.of()),
-                    TestEngineFactory.create())),
+                    TestEngineFactory.create(),
+                    null)),
             ignored -> mock(UserServices.class),
             mock(PasswordEncoder.class),
             authConfig -> mock(JwtDecoder.class),
@@ -595,7 +596,8 @@ final class SystemContextTest {
             mock(SearchClientsProxy.class),
             Map.of(),
             mock(NodeIdProvider.class),
-            PhysicalTenantIds.DEFAULT);
+            PhysicalTenantIds.DEFAULT,
+            CpuAllocationConfiguration.disabled());
 
     // when / then
     assertThat(ctx.getPhysicalTenantContext(tenantId).featureFlags()).isSameAs(flags);
@@ -924,7 +926,8 @@ final class SystemContextTest {
                         brokerCfg,
                         new ExporterRepository(),
                         new SecretStoreRegistry(Map.of()),
-                        TestEngineFactory.create())));
+                        TestEngineFactory.create(),
+                        null)));
     return new SystemContext(
         SystemContext.DEFAULT_SHUTDOWN_TIMEOUT,
         brokerCfg,
@@ -941,7 +944,8 @@ final class SystemContextTest {
         mock(SearchClientsProxy.class),
         Map.of(),
         mock(NodeIdProvider.class),
-        PhysicalTenantIds.DEFAULT);
+        PhysicalTenantIds.DEFAULT,
+        CpuAllocationConfiguration.disabled());
   }
 
   @Test
